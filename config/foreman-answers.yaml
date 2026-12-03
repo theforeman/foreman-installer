@@ -43,7 +43,6 @@ foreman::plugin::hdm: false
 foreman::plugin::host_extra_validator: false
 foreman::plugin::kubevirt: false
 foreman::plugin::leapp: false
-foreman::plugin::monitoring: false
 foreman::plugin::netbox: false
 foreman::plugin::omaha: false
 foreman::plugin::openbolt: false
@@ -75,7 +74,6 @@ foreman_proxy::plugin::dns::powerdns: false
 foreman_proxy::plugin::dns::route53: false
 foreman_proxy::plugin::dynflow: false
 foreman_proxy::plugin::hdm: false
-foreman_proxy::plugin::monitoring: false
 foreman_proxy::plugin::omaha: false
 foreman_proxy::plugin::openbolt: false
 foreman_proxy::plugin::openscap: false

@@ -13,7 +13,6 @@ foreman::plugin::expire_hosts: false
 foreman::plugin::kubevirt: false
 foreman::plugin::leapp: false
 foreman::plugin::memcache: false
-foreman::plugin::monitoring: false
 foreman::plugin::opentofu: false
 foreman::plugin::remote_execution::cockpit: false
 foreman::plugin::rh_cloud: false
@@ -23,7 +22,6 @@ foreman::plugin::snapshot_management: false
 foreman::plugin::virt_who_configure: false
 foreman_proxy::plugin::dhcp::remote_isc: false
 foreman_proxy::plugin::discovery: false
-foreman_proxy::plugin::monitoring: false
 foreman_proxy::plugin::pulp:
   pulpcore_enabled: true
 foreman_proxy::plugin::salt: false

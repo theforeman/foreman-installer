@@ -26,7 +26,6 @@ foreman::plugin::hdm: false
 foreman::plugin::kernel_care: false
 foreman::plugin::kubevirt: false
 foreman::plugin::leapp: false
-foreman::plugin::monitoring: false
 foreman::plugin::netbox: false
 foreman::plugin::openbolt: false
 foreman::plugin::opentofu: false
@@ -51,7 +50,6 @@ foreman_proxy::plugin::discovery: false
 foreman_proxy::plugin::dns::powerdns: false
 foreman_proxy::plugin::dns::route53: false
 foreman_proxy::plugin::hdm: false
-foreman_proxy::plugin::monitoring: false
 foreman_proxy::plugin::openbolt: false
 foreman_proxy::plugin::salt: false
 foreman_proxy::plugin::shellhooks: false
