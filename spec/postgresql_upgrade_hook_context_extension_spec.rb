@@ -74,17 +74,27 @@ describe PostgresqlUpgradeHookContextExtension do
       allow(context).to receive(:current_version).and_return('13')
       allow(context).to receive(:el9?).and_return(false)
       allow(context).to receive(:postgresql_upgrade_step)
+      allow(context).to receive(:reindex_postgresql_bpchar_indexes)
     end
 
-    it 'runs the supported two-step EL9 upgrade' do
+    it 'runs the supported two-step EL9 upgrade and rebuilds affected indexes after the final hop' do
       allow(context).to receive(:el9?).and_return(true)
 
       expect(context).to receive(:postgresql_upgrade_step).with(13, 15).ordered
       expect(context).to receive(:postgresql_upgrade_step).with(15, 16).ordered
+      expect(context).to receive(:reindex_postgresql_bpchar_indexes).ordered
 
       context.postgresql_upgrade(16)
 
       expect(logger).to have_received(:notice).with('Performing upgrade of PostgreSQL from 13 to 16')
+    end
+
+    it 'does not rebuild indexes when PostgreSQL is already on the target major version' do
+      allow(context).to receive(:current_version).and_return('16')
+
+      context.postgresql_upgrade(16)
+
+      expect(context).not_to have_received(:reindex_postgresql_bpchar_indexes)
     end
   end
 
@@ -121,6 +131,56 @@ describe PostgresqlUpgradeHookContextExtension do
       expect(context).to have_received(:ensure_packages).with(
         ['postgresql', 'postgresql-server', 'postgresql-upgrade'], 'latest'
       )
+    end
+  end
+
+  describe '.reindex_postgresql_bpchar_indexes' do
+    let(:logger) { instance_double(Kafo::Logger, notice: nil) }
+
+    before { allow(context).to receive(:postgresql_upgrade_psql) }
+
+    it 'does not issue REINDEX when there are no databases on an affected server' do
+      allow(context).to receive(:postgresql_upgrade_psql).with(
+        'postgres', /server_version_num/, '--no-align', '--tuples-only', '--record-separator-zero'
+      ).and_return('')
+
+      context.reindex_postgresql_bpchar_indexes
+
+      expect(context).to have_received(:postgresql_upgrade_psql).once
+    end
+
+    it 'rebuilds only bpchar_ops B-tree indexes, in each connectable database' do
+      allow(context).to receive(:postgresql_upgrade_psql).with(
+        'postgres', /datallowconn/, '--no-align', '--tuples-only', '--record-separator-zero'
+      ).and_return("foreman\0custom db\0")
+
+      context.reindex_postgresql_bpchar_indexes
+
+      sql = /REINDEX INDEX %I\.%I.*am\.amname = 'btree'.*opc\.opcname = 'bpchar_ops'.*\\gexec/m
+      expect(context).to have_received(:postgresql_upgrade_psql).with('foreman', sql)
+      expect(context).to have_received(:postgresql_upgrade_psql).with('custom db', sql)
+    end
+  end
+
+  describe '.postgresql_upgrade_psql' do
+    it 'preserves a database name containing a quote and an equal sign' do
+      expect(context).to receive(:execute_preformatted_as) do |user, command, do_say, do_log|
+        argv = Shellwords.split(command.lines.first)
+        expect(argv).to include("--dbname=dbname='test\\' db=1'")
+        expect(argv).to include('--set=ON_ERROR_STOP=1')
+        expect([user, do_say, do_log]).to eq(['postgres', false, true])
+        ['result', true]
+      end
+
+      expect(context.postgresql_upgrade_psql("test' db=1", "SELECT 1;\n")).to eq('result')
+    end
+
+    it 'stops the installer if post-upgrade index maintenance fails' do
+      allow(context).to receive(:execute_preformatted_as).and_return(['database error', false])
+      allow(context).to receive(:fail_and_exit).and_raise(SystemExit.new(1))
+
+      expect { context.postgresql_upgrade_psql('foreman', "SELECT 1;\n") }.to raise_error(SystemExit)
+      expect(context).to have_received(:fail_and_exit).with(/maintenance failed for "foreman"/)
     end
   end
 
