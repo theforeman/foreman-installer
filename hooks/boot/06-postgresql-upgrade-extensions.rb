@@ -22,6 +22,8 @@ module PostgresqlUpgradeHookContextExtension
       postgresql_upgrade_step(current, version)
       current = version
     end
+
+    reindex_postgresql_bpchar_indexes unless upgrade_versions.empty?
   end
 
   def postgresql_upgrade_path(current_version, new_version)
@@ -99,6 +101,54 @@ module PostgresqlUpgradeHookContextExtension
     execute_as!('postgres', 'vacuumdb --all --analyze-in-stages', false, true)
 
     logger.notice("Upgrade to PostgreSQL #{new_version} completed")
+  end
+
+  def reindex_postgresql_bpchar_indexes
+    # PostgreSQL 15.20 and 16.16 disabled B-tree deduplication for bpchar.
+    # pg_upgrade retains the old index metadata, so rebuild these indexes once
+    # after the final hop, while application services are still stopped.
+    databases = postgresql_upgrade_psql('postgres', <<~SQL, '--no-align', '--tuples-only', '--record-separator-zero')
+      SELECT datname FROM pg_catalog.pg_database
+      WHERE datallowconn
+        AND (pg_catalog.current_setting('server_version_num')::integer BETWEEN 150020 AND 159999
+          OR pg_catalog.current_setting('server_version_num')::integer BETWEEN 160016 AND 169999)
+      ORDER BY datname;
+    SQL
+    return if databases.empty?
+
+    logger.notice('Rebuilding PostgreSQL B-tree indexes that use bpchar_ops after upgrade')
+    databases.split("\0").each do |database|
+      postgresql_upgrade_psql(database, <<~'SQL')
+        SELECT pg_catalog.format('REINDEX INDEX %I.%I', n.nspname, c.relname)
+        FROM pg_catalog.pg_index AS i
+        JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_am AS am ON am.oid = c.relam
+        WHERE i.indisvalid AND c.relkind = 'i' AND am.amname = 'btree'
+          AND EXISTS (
+            SELECT 1 FROM pg_catalog.pg_opclass AS opc
+            WHERE opc.oid = ANY(i.indclass)
+              AND opc.opcnamespace = 'pg_catalog'::pg_catalog.regnamespace
+              AND opc.opcname = 'bpchar_ops'
+          )
+        ORDER BY n.nspname, c.relname
+        \gexec
+      SQL
+    end
+  end
+
+  def postgresql_upgrade_psql(database, sql, *options)
+    # Use libpq conninfo quoting even when a database name contains '=' or whitespace.
+    dbname = database.gsub(/['\\]/) { |character| "\\#{character}" }
+    command = Shellwords.join(['psql', '-X', '--no-password', '--quiet', '--set=ON_ERROR_STOP=1', "--dbname=dbname='#{dbname}'", *options])
+    # The executor combines stdout and stderr. Keep notices out of the database list.
+    command = "PGOPTIONS='-c client_min_messages=error' #{command}"
+    output, success = execute_preformatted_as('postgres', "#{command} <<'SQL'\n#{sql}SQL", false, true)
+    unless success
+      fail_and_exit("PostgreSQL post-upgrade index maintenance failed for #{database.inspect}. " \
+                    'Check the installer log and complete the reindex before restarting Foreman services.')
+    end
+    output
   end
 
   def preserve_previous_postgresql_data
