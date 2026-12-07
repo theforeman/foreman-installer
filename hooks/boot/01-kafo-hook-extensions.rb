@@ -181,21 +181,33 @@ module HookContextExtension
     status
   end
 
-  def execute_command(command, do_say, do_log, extra_env = {})
+  # stdout_only keeps machine-readable stdout out of diagnostics and returns it unmodified.
+  # Keep options positional so existing calls with a trailing environment hash still work.
+  def execute_command(command, do_say, do_log, extra_env = {}, options = {})
     display_command = command.is_a?(Array) ? Shellwords.join(command) : command
     log_and_say(:debug, "Executing: #{display_command}", do_say, do_log)
 
+    args = if options[:clean_env]
+             [extra_env, *Array(command), { unsetenv_others: true }]
+           else
+             Kafo::PuppetCommand.format_command(command, extra_env)
+           end
+    args.last[:stdin_data] = options[:stdin_data] if options.key?(:stdin_data)
+
     begin
-      stdout_stderr, status = Open3.capture2e(*Kafo::PuppetCommand.format_command(command, extra_env))
-    rescue Errno::ENOENT
+      if options[:stdout_only]
+        output, diagnostics, status = Open3.capture3(*args)
+      else
+        output, status = Open3.capture2e(*args)
+        diagnostics = output
+      end
+    rescue Errno::ENOENT => e
+      log_and_say(:debug, e.message, do_say, do_log)
       return [nil, false]
     end
 
-    stdout_stderr.lines.map(&:chomp).each do |line|
-      log_and_say(:debug, line, do_say, do_log)
-    end
-
-    [stdout_stderr, status.success?]
+    diagnostics.each_line { |line| log_and_say(:debug, line.chomp, do_say, do_log) }
+    [output, status.success?]
   end
 
   def remote_host?(hostname)

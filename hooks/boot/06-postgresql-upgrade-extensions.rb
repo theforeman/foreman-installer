@@ -1,4 +1,12 @@
+require 'fileutils'
+
 module PostgresqlUpgradeHookContextExtension
+  POSTGRESQL_BPCHAR_REINDEX_PENDING = '/var/lib/foreman-installer/postgresql-bpchar-reindex-pending'.freeze
+
+  def postgresql_bpchar_reindex_pending?
+    File.exist?(POSTGRESQL_BPCHAR_REINDEX_PENDING)
+  end
+
   def needs_postgresql_upgrade?(new_version)
     current_version.to_i < new_version.to_i
   rescue Errno::ENOENT
@@ -16,10 +24,24 @@ module PostgresqlUpgradeHookContextExtension
   def postgresql_upgrade(new_version)
     current = current_version.to_i
     upgrade_versions = postgresql_upgrade_path(current, new_version)
-    logger.notice("Performing upgrade of PostgreSQL from #{current} to #{new_version}")
+    if upgrade_versions.empty?
+      return unless current == 16 && new_version.to_i == 16 && postgresql_bpchar_reindex_pending?
 
+      logger.notice('Retrying post-upgrade PostgreSQL maintenance')
+      stop_services
+      finish_postgresql_upgrade(current)
+      return
+    end
+
+    logger.notice("Performing upgrade of PostgreSQL from #{current} to #{new_version}")
     upgrade_versions.each do |version|
-      postgresql_upgrade_step(current, version)
+      migrate_postgresql_cluster(current, version)
+      if version == 16
+        # PG_VERSION now says 16. Record the work before starting the new server.
+        FileUtils.mkdir_p(File.dirname(POSTGRESQL_BPCHAR_REINDEX_PENDING))
+        FileUtils.touch(POSTGRESQL_BPCHAR_REINDEX_PENDING)
+      end
+      finish_postgresql_upgrade(version)
       current = version
     end
   end
@@ -48,7 +70,7 @@ module PostgresqlUpgradeHookContextExtension
     end
   end
 
-  def postgresql_upgrade_step(current_version, new_version)
+  def migrate_postgresql_cluster(current_version, new_version)
     logger.notice("Upgrading PostgreSQL from #{current_version} to #{new_version}")
 
     stop_services
@@ -91,14 +113,66 @@ module PostgresqlUpgradeHookContextExtension
     preserve_previous_postgresql_data
 
     execute_as!('postgres', "PGSETUP_INITDB_OPTIONS=\"--lc-collate=#{collate} --lc-ctype=#{ctype} --locale=#{collate}\" postgresql-setup --upgrade", false, true)
+  end
 
+  def finish_postgresql_upgrade(new_version)
     logger.notice("Analyzing the new PostgreSQL cluster")
 
     start_services(['postgresql'])
 
     execute_as!('postgres', 'vacuumdb --all --analyze-in-stages', false, true)
 
+    if new_version == 16
+      reindex_postgresql_bpchar_indexes
+      File.delete(POSTGRESQL_BPCHAR_REINDEX_PENDING)
+    end
+
     logger.notice("Upgrade to PostgreSQL #{new_version} completed")
+  end
+
+  def reindex_postgresql_bpchar_indexes
+    # PostgreSQL 16.16 disabled B-tree deduplication for bpchar. pg_upgrade
+    # retains the old index metadata, so rebuild after reaching PostgreSQL 16,
+    # while application services are still stopped.
+    databases = postgresql_reindex_sql('postgres', <<~SQL, '--no-align', '--tuples-only', '--record-separator-zero')
+      SELECT datname FROM pg_catalog.pg_database
+      WHERE datallowconn
+        AND pg_catalog.current_setting('server_version_num')::integer BETWEEN 160016 AND 169999
+      ORDER BY datname;
+    SQL
+    return if databases.empty?
+
+    logger.notice('Rebuilding PostgreSQL B-tree indexes that use bpchar_ops or bpchar_pattern_ops after upgrade')
+    databases.b.split("\0").each do |database|
+      postgresql_reindex_sql(database, <<~'SQL')
+        SELECT pg_catalog.format('REINDEX INDEX %I.%I', n.nspname, c.relname)
+        FROM pg_catalog.pg_index AS i
+        JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        JOIN pg_catalog.pg_am AS am ON am.oid = c.relam
+        WHERE i.indisvalid AND c.relkind = 'i' AND am.amname = 'btree'
+          AND EXISTS (
+            SELECT 1 FROM pg_catalog.pg_opclass AS opc
+            WHERE opc.oid = ANY(i.indclass)
+              AND opc.opcnamespace = 'pg_catalog'::pg_catalog.regnamespace
+              AND opc.opcname IN ('bpchar_ops', 'bpchar_pattern_ops')
+          )
+        ORDER BY n.nspname, c.relname
+        \gexec
+      SQL
+    end
+  end
+
+  def postgresql_reindex_sql(database, sql, *options)
+    # Use a local socket with a literal database name, without a login shell or inherited libpq settings.
+    env = { 'PATH' => '/usr/sbin:/usr/bin', 'PGDATABASE' => database }
+    command = ['setpriv', '--reuid=postgres', '--regid=postgres', '--init-groups', '--',
+               'psql', '-X', '--no-password', '--quiet', '--set=ON_ERROR_STOP=1', *options]
+    stdout, success = execute_command(command, false, true, env, clean_env: true, stdin_data: sql, stdout_only: true)
+    return stdout if success
+
+    fail_and_exit("PostgreSQL post-upgrade index maintenance failed for #{database.inspect}. " \
+                  'Check the installer log, correct the error, and rerun the installer before restarting Foreman services.')
   end
 
   def preserve_previous_postgresql_data

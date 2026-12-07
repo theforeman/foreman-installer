@@ -11,6 +11,36 @@ describe HookContextExtension do
     allow(context).to receive(:logger).and_return(logger)
   end
 
+  describe '.execute_command' do
+    before { allow(context).to receive(:log_and_say) }
+
+    it 'returns combined output and logs it using the requested destinations by default' do
+      command = ['sh', '-c', 'printf out; printf err >&2']
+      expect(context.execute_command(command, true, false)).to eq(['outerr', true])
+      expect(context).to have_received(:log_and_say).with(:debug, 'outerr', true, false)
+    end
+
+    it 'keeps stdout literal and routes only diagnostics through log_and_say in stdout-only mode' do
+      command = ['sh', '-c', 'test -z "${PGHOST+x}" && cat; echo warning >&2; exit 1']
+      env = { 'PATH' => '/usr/bin' }
+      previous_host = ENV.fetch('PGHOST', nil)
+      ENV['PGHOST'] = 'external.example'
+      result = context.execute_command(command, false, true, env, clean_env: true, stdin_data: "db\0", stdout_only: true)
+
+      expect(result).to eq(["db\0", false])
+      expect(context).to have_received(:log_and_say).with(:debug, 'warning', false, true)
+      expect(context).not_to have_received(:log_and_say).with(:debug, "db\0", false, true)
+    ensure
+      ENV['PGHOST'] = previous_host
+    end
+
+    it 'returns a failure and routes the error when the command is missing' do
+      result = context.execute_command(['/nonexistent/foreman-command'], false, false, {}, stdout_only: true)
+      expect(result).to eq([nil, false])
+      expect(context).to have_received(:log_and_say).with(:debug, /No such file or directory/, false, false)
+    end
+  end
+
   describe '.parse_java_version' do
     context 'java-1.8.0-openjdk-headless' do
       let(:output) do
