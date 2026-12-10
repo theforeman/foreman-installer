@@ -5,5 +5,5 @@ apache::mod::event::maxrequestworkers: 1024
 postgresql::server::config_entries:
   max_connections: 1000
   shared_buffers: 8GB
-  effective_cache_size: 16GB
+  effective_cache_size: 32GB
   autovacuum_vacuum_cost_limit: 2000

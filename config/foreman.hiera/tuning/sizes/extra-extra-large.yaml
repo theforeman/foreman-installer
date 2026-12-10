@@ -8,5 +8,5 @@ postgresql::server::config_entries:
   max_connections: 1000
   shared_buffers: 32GB
   work_mem: 8MB
-  effective_cache_size: 32GB
+  effective_cache_size: 128GB
   autovacuum_vacuum_cost_limit: 2000
