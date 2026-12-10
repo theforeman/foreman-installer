@@ -24,7 +24,7 @@ module PostgresqlIndexMaintenanceHookContextExtension
       SELECT current_setting('server_version_num'), system_identifier FROM pg_catalog.pg_control_system();
     SQL
     return unless (150_020...160_000).cover?(version.to_i) || (160_016...170_000).cover?(version.to_i)
-    return if File.exist?(BPCHAR_REINDEX_MARKER) && File.read(BPCHAR_REINDEX_MARKER) == cluster
+    return if File.exist?(BPCHAR_REINDEX_MARKER) && File.read(BPCHAR_REINDEX_MARKER).strip == cluster
 
     databases = postgresql_index_sql('postgres', 'SELECT datname FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname;').split("\0")
     databases.select! { |database| !postgresql_index_sql(database, BPCHAR_REINDEX_SQL).empty? }
@@ -37,7 +37,8 @@ module PostgresqlIndexMaintenanceHookContextExtension
     end
 
     # Never mark a partial repair complete. A retry is independent of pg_upgrade.
-    File.write(BPCHAR_REINDEX_MARKER, cluster)
+    # Share the filename and cluster-identifier format with foremanctl.
+    File.write(BPCHAR_REINDEX_MARKER, "#{cluster}\n")
   end
 end
 

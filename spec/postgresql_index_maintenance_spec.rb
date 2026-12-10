@@ -38,7 +38,7 @@ describe PostgresqlIndexMaintenanceHookContextExtension do
 
     context.postgresql_bpchar_maintenance
 
-    expect(File.read(marker)).to eq('123')
+    expect(File.read(marker)).to eq("123\n")
     context.postgresql_bpchar_maintenance # The same cluster is skipped after success.
   end
 
@@ -48,7 +48,7 @@ describe PostgresqlIndexMaintenanceHookContextExtension do
     context.postgresql_bpchar_maintenance
 
     expect(context).not_to have_received(:stop_services)
-    expect(File.read(marker)).to eq('123')
+    expect(File.read(marker)).to eq("123\n")
   end
 
   %w[startup reindex].each do |failure|
@@ -65,7 +65,20 @@ describe PostgresqlIndexMaintenanceHookContextExtension do
       allow(context).to receive(:start_services).and_return(nil)
       allow(context).to receive(:postgresql_index_sql).with('foreman', "#{query}\n\\gexec\n").and_return('')
       context.postgresql_bpchar_maintenance
-      expect(File.read(marker)).to eq('123')
+      expect(File.read(marker)).to eq("123\n")
+    end
+  end
+
+  ['', "\n", " \n\t"].each do |suffix|
+    it "recognizes completion with trailing whitespace #{suffix.inspect}" do
+      content = "123#{suffix}"
+      File.write(marker, content)
+
+      context.postgresql_bpchar_maintenance
+
+      expect(context).not_to have_received(:stop_services)
+      expect(context).not_to have_received(:postgresql_index_sql).with('postgres', /SELECT datname/)
+      expect(File.read(marker)).to eq(content)
     end
   end
 
@@ -75,7 +88,7 @@ describe PostgresqlIndexMaintenanceHookContextExtension do
 
     context.postgresql_bpchar_maintenance
 
-    expect(File.read(marker)).to eq('123')
+    expect(File.read(marker)).to eq("123\n")
   end
 
   [130_023, 150_019, 160_015, 170_000].each do |version|
@@ -95,7 +108,7 @@ describe PostgresqlIndexMaintenanceHookContextExtension do
 
     context.postgresql_bpchar_maintenance
 
-    expect(File.read(marker)).to eq('123')
+    expect(File.read(marker)).to eq("123\n")
   end
 
   describe '#postgresql_index_sql' do
