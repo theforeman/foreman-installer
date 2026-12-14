@@ -1,4 +1,4 @@
--- PostgreSQL 15.20 and 16.16 disabled deduplication for these operator
+-- PostgreSQL 14.25, 15.20, 16.16, 17.12, and 18.7 disabled deduplication for these operator
 -- classes. Existing indexes can retain an obsolete allequalimage flag.
 -- Select all key positions, including expression and multicolumn indexes.
 SELECT pg_catalog.format('REINDEX INDEX %I.%I', n.nspname, c.relname)

@@ -1,23 +1,25 @@
 require 'spec_helper'
 require 'kafo/hook_context'
+require_relative '../hooks/boot/01-kafo-hook-extensions'
 require_relative '../hooks/boot/07-postgresql-index-maintenance'
 
 describe 'PostgreSQL index maintenance pre hook' do
   let(:logger) { instance_double(Kafo::Logger, notice: nil) }
   let(:context) { Kafo::HookContext.new(nil, logger) }
   let(:hook) { File.read(File.expand_path('../hooks/pre/31-postgresql-index-maintenance.rb', __dir__)) }
+  let(:cluster) { { port: 5433, host: '/run/postgresql', service: 'postgresql@17-managed' } }
 
   before do
-    allow(context).to receive_messages(local_postgresql?: true, el9?: true, el10?: false, start_services: nil)
+    allow(context).to receive_messages(local_postgresql?: true, start_services: nil)
+    allow(context).to receive(:postgresql_maintenance_cluster).and_return(cluster)
     allow(context).to receive(:app_value).with(:noop).and_return(false)
-    allow(File).to receive(:exist?).with('/var/lib/pgsql/data/PG_VERSION').and_return(true)
     allow(context).to receive(:postgresql_bpchar_maintenance)
   end
 
-  it 'also reaches maintenance on EL10 without invoking pg_upgrade' do
-    allow(context).to receive_messages(el9?: false, el10?: true)
+  it 'reaches maintenance on an existing local installation without invoking pg_upgrade' do
     context.instance_eval(hook)
-    expect(context).to have_received(:postgresql_bpchar_maintenance)
+    expect(context).to have_received(:start_services).with(['postgresql@17-managed'])
+    expect(context).to have_received(:postgresql_bpchar_maintenance).with(cluster)
   end
 
   it 'does not start PostgreSQL or write state in noop mode' do
@@ -33,9 +35,23 @@ describe 'PostgreSQL index maintenance pre hook' do
     expect(context).not_to have_received(:postgresql_bpchar_maintenance)
   end
 
-  it 'skips a fresh installation without a PostgreSQL cluster' do
-    allow(File).to receive(:exist?).with('/var/lib/pgsql/data/PG_VERSION').and_return(false)
+  it 'skips an existing installer installation without an initialized managed cluster' do
+    allow(context).to receive(:new_install?).and_return(false)
+    allow(context).to receive(:postgresql_maintenance_cluster).and_return(nil)
     context.instance_eval(hook)
+    expect(context).not_to have_received(:postgresql_bpchar_maintenance)
+    expect(context).not_to have_received(:start_services)
+  end
+
+  it 'can repair an initialized cluster even before the first successful installer run' do
+    allow(context).to receive(:new_install?).and_return(true)
+    context.instance_eval(hook)
+    expect(context).to have_received(:postgresql_bpchar_maintenance).with(cluster)
+  end
+
+  it 'does not run maintenance when PostgreSQL cannot start' do
+    allow(context).to receive(:start_services).with(['postgresql@17-managed']).and_raise('startup failed')
+    expect { context.instance_eval(hook) }.to raise_error('startup failed')
     expect(context).not_to have_received(:postgresql_bpchar_maintenance)
   end
 end

@@ -153,10 +153,11 @@ module HookContextExtension
   end
 
   # Run local SQL as postgres, returning only machine-readable psql stdout.
-  def local_postgresql_sql(database, sql)
+  def local_postgresql_sql(database, sql, port: 5432, host: nil)
     command = ['runuser', '-u', 'postgres', '--', 'env', '-i',
-               'PATH=/usr/bin:/usr/sbin', "PGDATABASE=#{database}",
-               'psql', '-X', '-q', '-A', '-t', '-0', '--no-password', '--set=ON_ERROR_STOP=1']
+               'PATH=/usr/bin:/usr/sbin', "PGDATABASE=#{database}", "PGPORT=#{port}"]
+    command << "PGHOST=#{host}" if host
+    command.push('psql', '-X', '-q', '-A', '-t', '-0', '--no-password', '--set=ON_ERROR_STOP=1')
     stdout, stderr, status = Open3.capture3(*command, stdin_data: sql)
     stderr.each_line { |line| log_and_say(:debug, line.chomp, false, true) }
     unless status.success?
