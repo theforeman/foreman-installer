@@ -11,6 +11,40 @@ describe HookContextExtension do
     allow(context).to receive(:logger).and_return(logger)
   end
 
+  describe '#local_postgresql_sql' do
+    before { allow(context).to receive(:log_and_say) }
+
+    it 'separates diagnostics and passes a literal database name without a login shell' do
+      database = "db' name=1\nnext"
+      status = instance_double(Process::Status, success?: true)
+      expect(Open3).to receive(:capture3).with(
+        'runuser', '-u', 'postgres', '--', 'env', '-i', 'PATH=/usr/bin:/usr/sbin', "PGDATABASE=#{database}", 'PGPORT=5432',
+        'psql', '-X', '-q', '-A', '-t', '-0', '--no-password', '--set=ON_ERROR_STOP=1', stdin_data: 'SELECT 1;'
+      ).and_return(["literal\0", "warning\n", status])
+
+      expect(context.local_postgresql_sql(database, 'SELECT 1;')).to eq("literal\0")
+      expect(context).to have_received(:log_and_say).with(:debug, 'warning', false, true)
+    end
+
+    it 'fails closed on a psql error' do
+      status = instance_double(Process::Status, success?: false)
+      allow(Open3).to receive(:capture3).and_return(['', 'error', status])
+      expect(context).to receive(:fail_and_exit).with(/query failed in "foreman".*installer log/).and_raise(SystemExit)
+      expect { context.local_postgresql_sql('foreman', 'SELECT 1;') }.to raise_error(SystemExit)
+    end
+
+    it 'pins psql to the selected socket and non-default port' do
+      status = instance_double(Process::Status, success?: true)
+      expect(Open3).to receive(:capture3).with(
+        'runuser', '-u', 'postgres', '--', 'env', '-i', 'PATH=/usr/bin:/usr/sbin',
+        'PGDATABASE=postgres', 'PGPORT=5433', 'PGHOST=/run/custom socket',
+        'psql', '-X', '-q', '-A', '-t', '-0', '--no-password', '--set=ON_ERROR_STOP=1', stdin_data: 'SELECT 1;'
+      ).and_return(["1\0", '', status])
+
+      expect(context.local_postgresql_sql('postgres', 'SELECT 1;', port: 5433, host: '/run/custom socket')).to eq("1\0")
+    end
+  end
+
   describe '.parse_java_version' do
     context 'java-1.8.0-openjdk-headless' do
       let(:output) do

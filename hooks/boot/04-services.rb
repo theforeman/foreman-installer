@@ -3,7 +3,8 @@ require 'open3'
 module ServicesHookContextExtension
   ALL_POSSIBLE_SERVICES = [
     '*redis*', # Used by Foreman/Dynflow and Pulpcore
-    'apache.service', # Apache on Debian
+    'apache.service',
+    'apache2.service', # Apache on Debian
     'dynflow*',
     'foreman*',
     'httpd.service', # Apache on Red Hat
@@ -33,6 +34,10 @@ module ServicesHookContextExtension
     logger.debug("Stopping running services #{running.join(', ')}")
     stdout_and_stderr_str, status = Open3.capture2e('systemctl', 'stop', *running)
     fail_and_exit("Failed to stop running services: #{stdout_and_stderr_str}", status.exitstatus) unless status.success?
+  end
+
+  def stop_application_services
+    stop_services(ALL_POSSIBLE_SERVICES - ['postgresql*'])
   end
 end
 
